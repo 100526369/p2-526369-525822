@@ -34,10 +34,7 @@ struct SearchNode {
         double accumulated_cost,
         double heuristic
     )
-        : state(airport_state),
-          parent(std::move(parent_node)),
-          g(accumulated_cost),
-          h(heuristic)
+        : state(airport_state), parent(std::move(parent_node)), g(accumulated_cost), h(heuristic)
     {}
 
     // Evaluation function: f(n) = g(n) + h(n)

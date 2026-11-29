@@ -455,8 +455,7 @@ int main(int argc, char* argv[]) {
     using namespace airport_search;
 
     if (argc != 3) {
-        std::cerr << "Usage: " << argv[0]
-                  << " <input_file> <output_file>\n";
+        std::cerr << "Usage: " << argv[0]<< " <input_file> <output_file>\n";
         return 1;
     }
 
