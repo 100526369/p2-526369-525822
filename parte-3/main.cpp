@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 #include <memory>
+#include <cctype>
 
 #include "abierta.hpp"
 #include "cerrada.hpp"
@@ -33,6 +34,16 @@ struct Tramo {
     long long salida;
     long long llegada;
 };
+
+// Returns a copy of the text with every letter in uppercase
+std::string a_mayusculas(std::string texto) {
+    for (char& letra : texto) {
+        letra = static_cast<char>(
+            std::toupper(static_cast<unsigned char>(letra))
+        );
+    }
+    return texto;
+}
 
 // Splits a CSV line, taking quoted fields into account
 std::vector<std::string> split_csv(const std::string& line) {
@@ -168,6 +179,9 @@ Consulta leer_consulta(const std::string& nombre_fichero) {
     if (holgura_minutos < 0) {
         throw std::runtime_error("The slack cannot be negative.");
     }
+    // IATA codes are case-insensitive for the user
+    consulta.origen = a_mayusculas(consulta.origen);
+    consulta.destino = a_mayusculas(consulta.destino);
 
     consulta.hora_inicio = leer_hora_inicio(hora);
     consulta.holgura = 60LL * holgura_minutos;
@@ -192,8 +206,14 @@ long long siguiente_salida(const Flight& vuelo, long long disponible) {
 std::vector<Tramo> buscar_itinerario(
     const FlightGraph& grafo, const Consulta& consulta
 ) {
-    grafo.departures_from(consulta.origen);
-    grafo.departures_from(consulta.destino);
+    if (!grafo.contains(consulta.origen)) {
+        throw std::runtime_error("Unknown origin airport: " + consulta.origen);
+    }
+    if (!grafo.contains(consulta.destino)) {
+        throw std::runtime_error(
+            "Unknown destination airport: " + consulta.destino
+        );
+    }
 
     OpenList abierta;
     ClosedList cerrada;
@@ -219,7 +239,8 @@ std::vector<Tramo> buscar_itinerario(
             continue;
         }
         cerrada.insert(aeropuerto);
-
+        // If origin == destination the itinerary is empty: zero flights are
+        // needed, so nothing is written (the output file is created empty).
         if (aeropuerto == consulta.destino) {
             std::vector<Tramo> itinerario;
 

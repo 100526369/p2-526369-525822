@@ -21,6 +21,11 @@ public:
         vuelos_por_origen.at(origin).push_back(flight);
     }
 
+        // Returns true if the airport exists in vertices.csv
+    bool contains(const std::string& code) const {
+        return vuelos_por_origen.find(code) != vuelos_por_origen.end();
+    }
+    
     // Returns the origin's departure list
     const std::vector<Flight>& departures_from(const std::string& origin) const {
         return vuelos_por_origen.at(origin);

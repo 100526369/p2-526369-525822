@@ -288,14 +288,12 @@ std::vector<std::string> reconstruct_route(
     return route;
 }
 
-// Shared search implementation.
-// With use_heuristic = false, it performs Dijkstra.
-// With use_heuristic = true, it performs A*.
-SearchResult best_first_search(
+// Heuristic search: A*.
+// Priority f(n) = g(n) + h(n), where h(n) is the Haversine distance to the goal.
+SearchResult a_star(
     const AirportGraph& graph,
     const AirportState& start,
-    const AirportState& goal,
-    bool use_heuristic
+    const AirportState& goal
 ) {
     OpenList open;
     ClosedList closed;
@@ -303,9 +301,7 @@ SearchResult best_first_search(
     // Stores the best accumulated distance found for each airport.
     std::unordered_map<AirportState, double> best_g;
 
-    const double initial_h = use_heuristic
-        ? haversine(start, goal)
-        : 0.0;
+    const double initial_h = haversine(start, goal);
 
     auto initial_node = std::make_shared<SearchNode>(
         start,
@@ -359,9 +355,7 @@ SearchResult best_first_search(
 
             best_g[neighbour] = new_g;
 
-            const double h = use_heuristic
-                ? haversine(neighbour, goal)
-                : 0.0;
+            const double h = haversine(neighbour, goal);
 
             auto neighbour_node = std::make_shared<SearchNode>(
                 neighbour,
@@ -377,26 +371,6 @@ SearchResult best_first_search(
     throw std::runtime_error(
         "No route exists between the selected airports."
     );
-}
-
-// Uninformed search: Dijkstra's algorithm.
-// Priority = g(n).
-SearchResult dijkstra(
-    const AirportGraph& graph,
-    const AirportState& start,
-    const AirportState& goal
-) {
-    return best_first_search(graph, start, goal, false);
-}
-
-// Heuristic search: A*.
-// Priority = g(n) + h(n), where h(n) is the Haversine distance.
-SearchResult a_star(
-    const AirportGraph& graph,
-    const AirportState& start,
-    const AirportState& goal
-) {
-    return best_first_search(graph, start, goal, true);
 }
 
 // Reads the origin and destination from the input file.
