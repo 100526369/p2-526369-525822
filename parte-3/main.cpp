@@ -297,17 +297,13 @@ std::string formato_hora(long long segundos) {
     const long long minutos = (segundos_del_dia % 3600) / 60;
 
     std::ostringstream texto;
-    texto << std::setfill('0') << std::setw(2) << horas
-          << ':' << std::setw(2) << minutos;
+    texto << std::setfill('0') << std::setw(2) << horas << ':' << std::setw(2) << minutos;
     return texto.str();
 }
 
 void escribir_itinerario(std::ostream& salida, const std::vector<Tramo>& itinerario) {
     for (const Tramo& tramo : itinerario) {
-        salida << tramo.origen << " - " << tramo.destino << ' '
-               << tramo.callsign << ' '
-               << formato_hora(tramo.salida) << " - "
-               << formato_hora(tramo.llegada) << '\n';
+        salida << tramo.origen << " - " << tramo.destino << ' '<< tramo.callsign << ' ' << formato_hora(tramo.salida) << " - "<< formato_hora(tramo.llegada) << '\n';
     }
 }
 
