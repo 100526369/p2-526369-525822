@@ -21,18 +21,18 @@ public:
         vuelos_por_origen.at(origin).push_back(flight);
     }
 
-    // Returns true if the airport exists in vertices.csv
+    // True if the airport is in the graph
     bool contains(const std::string& code) const {
         return vuelos_por_origen.find(code) != vuelos_por_origen.end();
     }
     
-    // Returns the origin's departure list
+    // Returns all  flights departing from the given airport
     const std::vector<Flight>& departures_from(const std::string& origin) const {
         return vuelos_por_origen.at(origin);
     }
 
 private:
-    std::unordered_map<std::string, std::vector<Flight>> vuelos_por_origen;  // Key: origin IATA code Value: all flights departing from the airport
+    std::unordered_map<std::string, std::vector<Flight>> vuelos_por_origen;  // (origin IATA, all flights departing from the airport)
 };
 
 } // namespace airport_search

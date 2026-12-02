@@ -3,6 +3,7 @@
 
 #include <string>
 #include <unordered_set>
+#include <cstddef>
 
 namespace airport_search {
 
@@ -15,6 +16,10 @@ public:
     // Adds the airport 
     bool insert(const std::string& airport) {
         return states_.insert(airport).second;
+    }
+    // Returns the number of expanded airports
+    std::size_t size() const {
+        return states_.size();
     }
 
 private:

@@ -4,12 +4,12 @@
 #include <string>
 
 namespace airport_search {
-// One scheduled flight 
-struct Flight {
-    std::string destination;
-    std::string callsign;
-    int departure_seconds;
-    int arrival_seconds;
+// One flight 
+class Flight { public: 
+    std::string destination; // Where is the flight going
+    std::string callsign; // Flight identifier
+    int departure_seconds; // Takeoff 
+    int arrival_seconds; // Landing
 };
 
 } // namespace airport_search

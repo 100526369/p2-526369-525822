@@ -9,7 +9,6 @@
 #include <unordered_map>
 #include <vector>
 #include <memory>
-#include <cctype>
 
 #include "abierta.hpp"
 #include "cerrada.hpp"
@@ -20,13 +19,15 @@ namespace airport_search {
 
 constexpr long long segundos_dia = 86400;
 
-struct Consulta {
+// Journey user request
+struct BusquedaDeRuta {
     std::string origen;
     std::string destino;
     long long hora_inicio;
     long long holgura;
 };
 
+// A flight in the journey with departure and arrival times
 struct Tramo {
     std::string origen;
     std::string destino;
@@ -34,16 +35,6 @@ struct Tramo {
     long long salida;
     long long llegada;
 };
-
-// Returns a copy of the text with every letter in uppercase
-std::string a_mayusculas(std::string texto) {
-    for (char& letra : texto) {
-        letra = static_cast<char>(
-            std::toupper(static_cast<unsigned char>(letra))
-        );
-    }
-    return texto;
-}
 
 // Splits a CSV line, taking quoted fields into account
 std::vector<std::string> split_csv(const std::string& line) {
@@ -77,20 +68,18 @@ std::vector<std::string> split_csv(const std::string& line) {
     return fields;
 }
 
-// Converts a flight timestamp to seconds since 1 December 2022 at 00:00 UTC
+// Converts a flight timestamp to seconds since 1 December 2022 at 00:00 
 int segundos_desde_inicio(const std::string& fecha_hora) {
     int dia     = std::stoi(fecha_hora.substr(8, 2));
     int hora    = std::stoi(fecha_hora.substr(11, 2));
     int minuto  = std::stoi(fecha_hora.substr(14, 2));
     int segundo = std::stoi(fecha_hora.substr(17, 2));
-
     int dias_completos = dia - 1;
     int segundos_del_dia = hora * 3600 + minuto * 60 + segundo;
-
     return dias_completos * 86400 + segundos_del_dia;
 }
 
-// Creates an empty departure list for each airport in vertices.csv
+// Reads all airports from vertices.csv and adds them to the graph
 void cargar_aeropuertos(FlightGraph& grafo, const std::string& nombre_fichero) {
     std::ifstream fichero(nombre_fichero);
     if (!fichero) {
@@ -98,7 +87,7 @@ void cargar_aeropuertos(FlightGraph& grafo, const std::string& nombre_fichero) {
     }
 
     std::string fila;
-    std::getline(fichero, fila);  // Header vertices.csv
+    std::getline(fichero, fila);  // Skip the header of the csv
 
     while (std::getline(fichero, fila)) {
         if (!fila.empty()) {
@@ -108,14 +97,14 @@ void cargar_aeropuertos(FlightGraph& grafo, const std::string& nombre_fichero) {
     }
 }
 
-// Reads one flight from edges.csv and adds it to its origin departure list
+// Reads one flight from a CSV row and adds it to the graph
 void agregar_vuelo_desde_fila(FlightGraph& grafo, const std::string& fila) {
     const auto columnas = split_csv(fila);
 
     if (columnas.size() < 14) {
         throw std::runtime_error("Missing columns in edges.csv.");
     }
-
+    // Create a flight and store its information
     Flight vuelo;
     vuelo.destination = columnas[1];
     vuelo.departure_seconds = segundos_desde_inicio(columnas[3]);
@@ -154,47 +143,49 @@ long long leer_hora_inicio(const std::string& hora) {
     const int h = std::stoi(horas);
     const int m = std::stoi(minutos);
 
-    if (h > 23 || m > 59) {
+    if (h < 0 || h > 23 || m < 0 || m > 59) {
         throw std::runtime_error("Hour out of range");
     }
-
     return h * 3600 + m * 60;
 }
 
-// Reads the origin, destination, start time and holgura
-Consulta leer_consulta(const std::string& nombre_fichero) {
+// Reads the origin, destination, start time and holgura that the user request
+BusquedaDeRuta leer_busqueda(const std::string& nombre_fichero) {
     std::ifstream fichero(nombre_fichero);
     if (!fichero) {
         throw std::runtime_error("Could not open the file");
     }
 
-    Consulta consulta;
+    BusquedaDeRuta busqueda;
     std::string hora;
     int holgura_minutos;
 
-    if (!(fichero >> consulta.origen >> consulta.destino >> hora >> holgura_minutos)) {
+    if (!(fichero >> busqueda.origen >> busqueda.destino >> hora >> holgura_minutos)) {
         throw std::runtime_error("Origin, destination, HH:MM and slack");
     }
 
     if (holgura_minutos < 0) {
         throw std::runtime_error("The slack cannot be negative.");
     }
-    // IATA codes are case-insensitive for the user
-    consulta.origen = a_mayusculas(consulta.origen);
-    consulta.destino = a_mayusculas(consulta.destino);
+    // IATA codes 
+    busqueda.origen = AirportState{busqueda.origen}.get_IATA();
+    busqueda.destino = AirportState{busqueda.destino}.get_IATA();
 
-    consulta.hora_inicio = leer_hora_inicio(hora);
-    consulta.holgura = 60LL * holgura_minutos;
-    return consulta;
+    // Convert the start time and slack to seconds
+    busqueda.hora_inicio = leer_hora_inicio(hora);
+    busqueda.holgura = 60LL * holgura_minutos;
+    return busqueda;
 }
 
 // Finds the first daily departure
 long long siguiente_salida(const Flight& vuelo, long long disponible) {
+    // Integer division gives the day number; multiplication gives its midnight.
     const long long inicio_del_dia =
         (disponible / segundos_dia) * segundos_dia;
 
     long long salida = inicio_del_dia + vuelo.departure_seconds;
 
+    // An exact match is feasible. A missed departure repeats the next day.
     if (salida < disponible) {
         salida += segundos_dia;
     }
@@ -202,105 +193,112 @@ long long siguiente_salida(const Flight& vuelo, long long disponible) {
     return salida;
 }
 
-// Finds the first daily departure 
-std::vector<Tramo> buscar_itinerario(
-    const FlightGraph& grafo, const Consulta& consulta
-) {
-    if (!grafo.contains(consulta.origen)) {
-        throw std::runtime_error("Unknown origin airport: " + consulta.origen);
+// Returns the next available flights from the current airport
+std::vector<Tramo> sucesores(const SearchNode& actual, const FlightGraph& grafo, long long holgura) {
+    // Time at which we arrive at the current airport
+    long long llegada_actual = actual.get_llegada();
+    // The initial node has no incoming flight. Only connections require slack
+    if (actual.get_parent() != nullptr) {
+        llegada_actual += holgura;
     }
-    if (!grafo.contains(consulta.destino)) {
+
+    const auto& origen = actual.get_IATA();
+    std::vector<Tramo> tramos;
+    for (const Flight& vuelo : grafo.departures_from(origen)) {
+        const long long salida = siguiente_salida(vuelo, llegada_actual);
+        const long long duracion = vuelo.arrival_seconds - vuelo.departure_seconds;
+        tramos.push_back({origen, vuelo.destination, vuelo.callsign, salida, salida + duracion});
+    }
+    return tramos;
+}
+
+// Reconstructs the journey from the destination to the origin
+std::vector<Tramo> reconstruir_itinerario(OpenList::NodePtr nodo) {
+    std::vector<Tramo> itinerario;
+    while (auto padre = nodo->get_parent()) {
+        itinerario.push_back({padre->get_IATA(), nodo->get_IATA(), nodo->get_callsign(), nodo->get_salida(), nodo->get_llegada()});
+        nodo = padre;
+    }
+    std::reverse(itinerario.begin(), itinerario.end());
+    return itinerario;
+}
+
+// Brute-force (uninformed) search: Dijkstra / uniform-cost search
+// Priority f(n) = g(n), so no heuristic is used (h = 0 for every node)
+std::vector<Tramo> dijkstra(
+    const FlightGraph& grafo, const BusquedaDeRuta& busqueda
+) { // Check that the origin and destionations airports exist
+    if (!grafo.contains(busqueda.origen)) {
+        throw std::runtime_error("Unknown origin airport: " + busqueda.origen);
+    }
+    if (!grafo.contains(busqueda.destino)) {
         throw std::runtime_error(
-            "Unknown destination airport: " + consulta.destino
+            "Unknown destination airport: " + busqueda.destino
         );
     }
 
-    OpenList abierta;
-    ClosedList cerrada;
+    OpenList abierta; // Nodes still need to be explored
+    ClosedList cerrada; // Nodes explored
+    // Earliest arrival discovered so far at each airport
     std::unordered_map<std::string, long long> mejor_llegada;
-
-    // Save the current node as the parent so the route can be rebuilt
-    SearchNode inicial{
-        AirportState{consulta.origen},
-        consulta.hora_inicio,
-        nullptr,
-        "",
-        consulta.hora_inicio
-    };
-
-    abierta.push(std::make_shared<SearchNode>(inicial));
-    mejor_llegada[consulta.origen] = consulta.hora_inicio;
+    // Create the destination state
+    const AirportState destino{busqueda.destino};
+    // Add the initial airport to the open list
+    abierta.push(std::make_shared<SearchNode>(
+        AirportState{busqueda.origen}, busqueda.hora_inicio, nullptr, "", busqueda.hora_inicio
+    ));
+    // Store the initial time at the origin airport
+    mejor_llegada[busqueda.origen] = busqueda.hora_inicio;
 
     while (!abierta.empty()) {
+        // Get the node with the earliest arrival time
         const auto actual = abierta.pop();
-        const std::string& aeropuerto = actual->state.aeropuerto;
 
+        // If we are at the destination we return the journey
+        if (actual->goal(destino)) {
+            return reconstruir_itinerario(actual);
+        }
+
+        // Get the airport of the current node
+        const auto& aeropuerto = actual->get_IATA();
+        // Skip the airport if it has already been explored
         if (cerrada.contains(aeropuerto)) {
             continue;
         }
-        cerrada.insert(aeropuerto);
-        // If origin == destination the itinerary is empty: zero flights are
-        // needed, so nothing is written (the output file is created empty).
-        if (aeropuerto == consulta.destino) {
-            std::vector<Tramo> itinerario;
+        cerrada.insert(aeropuerto); // The airport is explored
 
-            for (auto nodo = actual; nodo->parent; nodo = nodo->parent) {
-                itinerario.push_back({
-                    nodo->parent->state.aeropuerto,
-                    nodo->state.aeropuerto,
-                    nodo->callsign,
-                    nodo->salida,
-                    nodo->llegada
-                });
-            }
-
-            std::reverse(itinerario.begin(), itinerario.end());
-            return itinerario;
-        }
-
-        long long disponible = actual->llegada;
-        if (actual->parent) {
-            disponible += consulta.holgura;
-        }
-
-        for (const Flight& vuelo : grafo.departures_from(aeropuerto)) {
-            const long long salida = siguiente_salida(vuelo, disponible);
-            const long long duracion =
-                vuelo.arrival_seconds - vuelo.departure_seconds;
-            const long long llegada = salida + duracion;
-
-            const auto anterior = mejor_llegada.find(vuelo.destination);
-            if (anterior != mejor_llegada.end() && llegada >= anterior->second) {
+        // Explore all possible flights from the current airport
+        for (const Tramo& tramo : sucesores(*actual, grafo, busqueda.holgura)) {
+            /// Check if we already know an arrival time for this airport
+            const auto anterior = mejor_llegada.find(tramo.destino);
+            // Ignore if does not improve the arrival time
+            if (anterior != mejor_llegada.end() && tramo.llegada >= anterior->second) {
                 continue;
             }
-
-            mejor_llegada[vuelo.destination] = llegada;
-
-            SearchNode hijo{
-                AirportState{vuelo.destination},
-                llegada,
-                actual,
-                vuelo.callsign,
-                salida
-            };
-            abierta.push(std::make_shared<SearchNode>(hijo));
+            // Update the best arrival time
+            mejor_llegada[tramo.destino] = tramo.llegada;
+            // Create the new node and add it to the open list
+            abierta.push(std::make_shared<SearchNode>(
+                AirportState{tramo.destino}, tramo.llegada, actual, tramo.callsign, tramo.salida
+            ));
         }
     }
 
-    throw std::runtime_error("This airports has not a route");
+    throw std::runtime_error("No route between the requested airports");
 }
 
+    // Display the time as HH:MM
+    std::string formato_hora(long long segundos) {
+        const long long segundos_del_dia = segundos % segundos_dia;
+        const long long horas = segundos_del_dia / 3600;
+        const long long minutos = (segundos_del_dia % 3600) / 60;
 
-std::string formato_hora(long long segundos) {
-    const long long segundos_del_dia = segundos % segundos_dia;
-    const long long horas = segundos_del_dia / 3600;
-    const long long minutos = (segundos_del_dia % 3600) / 60;
+        std::ostringstream texto;
+        texto << std::setfill('0') << std::setw(2) << horas << ':' << std::setw(2) << minutos;
+        return texto.str();
+    }
 
-    std::ostringstream texto;
-    texto << std::setfill('0') << std::setw(2) << horas << ':' << std::setw(2) << minutos;
-    return texto.str();
-}
-
+// Write each line in the same format in the file and terminal
 void escribir_itinerario(std::ostream& salida, const std::vector<Tramo>& itinerario) {
     for (const Tramo& tramo : itinerario) {
         salida << tramo.origen << " - " << tramo.destino << ' '<< tramo.callsign << ' ' << formato_hora(tramo.salida) << " - "<< formato_hora(tramo.llegada) << '\n';
@@ -313,19 +311,19 @@ int main(int argc, char* argv[]) {
     using namespace airport_search;
 
     if (argc != 3) {
-        std::cerr << "Uso: " << argv[0] << " fichero-entrada fichero-salida\n";
+        std::cerr << "Usage: " << argv[0] << " <input_file> <output_file>\n";
         return 1;
     }
 
     try {
-        const Consulta consulta = leer_consulta(argv[1]);
+        const BusquedaDeRuta busqueda = leer_busqueda(argv[1]);
 
-        // Register the airports before adding flights to their departure lists
+        // Register the airports
         FlightGraph grafo;
         cargar_aeropuertos(grafo, "vertices.csv");
         cargar_vuelos(grafo, "edges.csv");
 
-        const auto itinerario = buscar_itinerario(grafo, consulta);
+        const auto itinerario = dijkstra(grafo, busqueda);
 
         std::ofstream salida(argv[2]);
         if (!salida) {
