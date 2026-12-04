@@ -9,6 +9,9 @@
 #include <unordered_map>
 #include <vector>
 #include <memory>
+#include <chrono>
+#include <optional>
+#include <unordered_set>
 
 #include "abierta.hpp"
 #include "cerrada.hpp"
@@ -223,10 +226,15 @@ std::vector<Tramo> reconstruir_itinerario(OpenList::NodePtr nodo) {
     return itinerario;
 }
 
+struct Estadisticas {
+    long long expandidos = 0;
+    long long generados = 0;
+};
+
 // Brute-force (uninformed) search: Dijkstra / uniform-cost search
 // Priority f(n) = g(n), so no heuristic is used (h = 0 for every node)
 std::vector<Tramo> dijkstra(
-    const FlightGraph& grafo, const BusquedaDeRuta& busqueda
+    const FlightGraph& grafo, const BusquedaDeRuta& busqueda, Estadisticas* stats = nullptr
 ) { // Check that the origin and destionations airports exist
     if (!grafo.contains(busqueda.origen)) {
         throw std::runtime_error("Unknown origin airport: " + busqueda.origen);
@@ -268,7 +276,14 @@ std::vector<Tramo> dijkstra(
         cerrada.insert(aeropuerto); // The airport is explored
 
         // Explore all possible flights from the current airport
-        for (const Tramo& tramo : sucesores(*actual, grafo, busqueda.holgura)) {
+        const auto tramos = sucesores(*actual, grafo, busqueda.holgura);
+
+        if (stats != nullptr) {
+            ++stats->expandidos;
+            stats->generados += tramos.size();
+        }
+
+        for (const Tramo& tramo : tramos) {
             /// Check if we already know an arrival time for this airport
             const auto anterior = mejor_llegada.find(tramo.destino);
             // Ignore if does not improve the arrival time
@@ -285,6 +300,58 @@ std::vector<Tramo> dijkstra(
     }
 
     throw std::runtime_error("No route between the requested airports");
+}
+
+    using Reloj = std::chrono::steady_clock;
+
+struct LimiteDeTiempo {};
+
+// DFS with backtracking implementation for the performance
+void dfs_backtracking(
+    const FlightGraph& grafo,
+    const BusquedaDeRuta& busqueda,
+    const OpenList::NodePtr& actual,
+    std::unordered_set<std::string>& en_ruta,
+    OpenList::NodePtr& mejor_destino,
+    Estadisticas& stats,
+    Reloj::time_point limite
+) {
+    if (Reloj::now() >= limite) {
+        throw LimiteDeTiempo{};
+    }
+
+    // This route can no longer improve the best arrival found by DFS.
+    if (mejor_destino &&
+        actual->get_llegada() >= mejor_destino->get_llegada()) {
+        return;
+    }
+
+    if (actual->get_IATA() == busqueda.destino) {
+        mejor_destino = actual;
+        return;
+    }
+
+    const auto tramos = sucesores(*actual, grafo, busqueda.holgura);
+    ++stats.expandidos;
+    stats.generados += tramos.size();
+
+    for (const Tramo& tramo : tramos) {
+        // Skip airports already visited on this particular route.
+        if (en_ruta.count(tramo.destino) > 0) {
+            continue;
+        }
+
+        auto hijo = std::make_shared<SearchNode>(
+            AirportState{tramo.destino}, tramo.llegada, actual,
+            tramo.callsign, tramo.salida
+        );
+
+        en_ruta.insert(tramo.destino);
+        dfs_backtracking(
+            grafo, busqueda, hijo, en_ruta, mejor_destino, stats, limite
+        );
+        en_ruta.erase(tramo.destino);  // Backtrack before trying the next flight.
+    }
 }
 
     // Display the time as HH:MM
@@ -311,7 +378,8 @@ int main(int argc, char* argv[]) {
     using namespace airport_search;
 
     if (argc != 3) {
-        std::cerr << "Usage: " << argv[0] << " <input_file> <output_file>\n";
+        std::cerr << "Usage: " << argv[0] 
+                  << " <input_file> <output_file>\n";
         return 1;
     }
 
@@ -323,6 +391,7 @@ int main(int argc, char* argv[]) {
         cargar_aeropuertos(grafo, "vertices.csv");
         cargar_vuelos(grafo, "edges.csv");
 
+        // Find the optimal itinerary using Dijkstra's algorithm
         const auto itinerario = dijkstra(grafo, busqueda);
 
         std::ofstream salida(argv[2]);
@@ -333,6 +402,7 @@ int main(int argc, char* argv[]) {
         // Write the same itinerary to the output file and standard output
         escribir_itinerario(salida, itinerario);
         escribir_itinerario(std::cout, itinerario);
+
         return 0;
 
     } catch (const std::exception& error) {
